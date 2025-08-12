@@ -3,7 +3,6 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const db = require("../config/db");
 
-
 exports.registerUser = (req, res) => {
     let { nombre, email, password } = req.body;
     const regex = /^(?=.*[A-Z])(?=.*\d).+$/;
@@ -33,75 +32,88 @@ exports.registerUser = (req, res) => {
         if (err) {
             return res.status(500).json({ error: "Error al encriptar la contraseña" });
         }
-    
+
         const sql = 'INSERT INTO usuarios (nombre, email, contrasena) VALUES (?, ?, ?)';
         db.query(sql, [nombre, email, hash], (err, result) => {
             if (err) {
                 console.error(err);
                 return res.status(500).json({ error: "Error al guardar el usuario en la base" });
             }
-    
+
             res.status(200).json({ mensaje: "Registro OK", nombre, email });
         });
     });
-     
-
-};  
+};
 
 exports.loginUser = async (req, res) => {
+    console.log("Datos recibidos en login:", req.body);
     try {
-      let { email, password } = req.body;
-      email = email?.trim();
-      password = password?.trim();
-  
+        let { email, password } = req.body;
+        email = email?.trim();
+        password = password?.trim();
+
         if (!email || !password) {
             return res.status(400).json({ error: "Datos obligatorios" });
         }
 
-      const sql = "SELECT * FROM usuarios WHERE email = ?";
-    db.query(sql, [email], async (err, results) => {
-        if (err) {
-            console.error("Error en la consulta SQL:", err);
-            return res.status(500).json({ error: "Error en la base de datos" });
-        }
+        const sql = "SELECT * FROM usuarios WHERE email = ?";
+        db.query(sql, [email], async (err, results) => {
+            if (err) {
+                console.error("Error en la consulta SQL:", err);
+                return res.status(500).json({ error: "Error en la base de datos" });
+            }
 
-        if (results.length === 0) {
-            return res.status(401).json({ error: "Usuario no encontrado" });
-        }
+            if (results.length === 0) {
+                return res.status(401).json({ error: "Usuario no encontrado" });
+            }
 
-        const user = results[0];
+            const user = results[0];
+            console.log("Usuario obtenido en login:", user);
 
-        const isMatch = await bcrypt.compare(password, user.contrasena);
+            const isMatch = await bcrypt.compare(password, user.contrasena);
 
-        if (!isMatch) {
-         return res.status(401).json({ error: "Contraseña incorrecta" });
-        }
+            if (!isMatch) {
+                return res.status(401).json({ error: "Contraseña incorrecta" });
+            }
 
-        const token = jwt.sign(
-            { id: user.id, nombre: user.nombre, email: user.email },
-            process.env.SECRET_KEY,
-            { expiresIn: "1h" }
-        );
+            const token = jwt.sign(
+                { id: user.id, nombre: user.nombre, email: user.email, role: user.role },
+                process.env.SECRET_KEY,
+                { expiresIn: "1h" }
+            );
 
-        return res.status(200).json({ mensaje: "Login OK", token });
+            // Enviamos token + datos (sin contraseña)
+            return res.status(200).json({
+                mensaje: "Login OK",
+                token,
+                usuario: {
+                    id: user.id,
+                    nombre: user.nombre,
+                    email: user.email,
+                    role: user.role
+                }
+            });
         });
-      
+
     } catch (err) {
-      console.error(err);
-      return res.status(500).json({ error: "Error del servidor" });
+        console.error(err);
+        return res.status(500).json({ error: "Error del servidor" });
     }
-  };
-  exports.obtenerPerfilUsuario = (req, res) => {
-    const idParam = Number(req.params.id);
+};
+exports.obtenerPerfilPorId = (req, res) => {
+    const roleUser = req.user.role;
+    const id = Number(req.params.id);
     const idUser = req.user.id;
+
+
+        // Permitir solo si es admin o si es el mismo usuario
+        if (roleUser !== 'admin' && idUser !== id) {
+            return res.status(403).json({ error: 'No tienes permiso para acceder a este perfil' });
+        }
   
-    if (idUser !== idParam) {
-      return res.status(403).json({ mensaje: 'No tienes permisos para acceder al perfil' });
-    }
+    const sql = "SELECT id, nombre, email, role FROM usuarios WHERE id = ?";
   
-    const sql = "SELECT id, nombre, email FROM usuarios WHERE id = ?";
-  
-    db.query(sql, [idParam], (err, resultados) => {
+    db.query(sql, [id], (err, resultados) => {
       if (err) {
         console.error("Error al obtener usuario:", err);
         return res.status(500).json({ error: "Error en la base de datos" });
@@ -111,6 +123,54 @@ exports.loginUser = async (req, res) => {
       }
   
       res.status(200).json(resultados[0]);
+    });
+  };
+  
+  exports.obtenerTodosLosUsuarios = (req, res) => {
+    const roleUser = req.user.role;
+  
+    if (roleUser !== 'admin') {
+      return res.status(403).json({ error: 'No tienes permiso para acceder a esta información' });
+    }
+  
+    const sql = "SELECT id, nombre, email, role FROM usuarios";
+  
+    db.query(sql, (err, resultados) => {
+      if (err) {
+        console.error("Error al obtener usuarios:", err);
+        return res.status(500).json({ error: "Error en la base de datos" });
+      }
+  
+      res.status(200).json(resultados);
+    });
+  };
+  
+  
+
+// PUT /usuarios/:id
+exports.actualizarPerfil = (req, res) => {
+    const roleUser = req.user.role;
+    const idUser = req.user.id;
+    const idParam = Number(req.params.id); // toma id desde params
+  
+    let { nombre, email, role } = req.body;
+  
+    // Validaciones...
+    // Permisos: admin puede actualizar cualquiera, user solo su propio perfil
+    if (roleUser !== 'admin' && idUser !== idParam) {
+      return res.status(403).json({ error: 'No tienes permiso para actualizar este perfil' });
+    }
+  
+    // Validar campos, email, role si lo permites actualizar, etc.
+  
+    // UPDATE usuarios SET nombre=?, email=?, role=? WHERE id=?
+    const sqlUpdate = 'UPDATE usuarios SET nombre = ?, email = ?, role = ? WHERE id = ?';
+    db.query(sqlUpdate, [nombre, email, role, idParam], (err, result) => {
+      if (err) {
+        return res.status(500).json({ error: 'Error en la base de datos' });
+      }
+      // Devuelve el usuario actualizado para actualizar frontend
+      res.status(200).json({ id: idParam, nombre, email, role });
     });
   };
   

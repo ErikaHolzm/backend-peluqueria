@@ -2,6 +2,7 @@ const express = require("express");
 const cors = require("cors");
 const bodyParser = require("body-parser");
 require('dotenv').config();
+const contactoRoutes = require("./routes/contactoRoutes");
 
 
 const reservasRoutes = require("./routes/reservas");
@@ -16,6 +17,8 @@ app.use(bodyParser.json());
 
 app.use("/reservas", reservasRoutes);
 app.use("/usuarios", usersRoutes);
+app.use(contactoRoutes);
+
 
 app.listen(port, () => {
   console.log(`Servidor backend corriendo en http://localhost:${port}`);

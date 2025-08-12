@@ -1,14 +1,20 @@
 const db = require("../config/db");
+const { enviarEmailConfirmacion } = require("../services/emailService");
 
 exports.crearReserva = (req, res) => {
-  const { nombre, servicio, fecha, hora, telefono } = req.body;
+  const { nombre, email, servicio, fecha, hora, telefono } = req.body;
 
-  const sql = "INSERT INTO reservas (nombre, servicio, fecha, hora, telefono) VALUES (?, ?, ?, ?, ?)";
-  db.query(sql, [nombre, servicio, fecha, hora, telefono], (err, result) => {
+  const sql = "INSERT INTO reservas (nombre, email, servicio, fecha, hora, telefono) VALUES (?, ?, ?, ?, ?, ?)";
+  db.query(sql, [nombre, email, servicio, fecha, hora, telefono], (err, result) => {
     if (err) {
       console.error("Error al insertar reserva:", err);
       res.status(500).send("Error al guardar la reserva");
     } else {
+
+        // Enviar email de confirmación
+        enviarEmailConfirmacion({ nombre, email, fecha });
+
+
       res.status(200).send("Reserva guardada con éxito");
     }
   });

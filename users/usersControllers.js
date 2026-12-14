@@ -1,176 +1,151 @@
 const validator = require("validator");
-const bcrypt = require('bcrypt');
-const jwt = require('jsonwebtoken');
+const bcrypt = require("bcrypt");
+const jwt = require("jsonwebtoken");
 const db = require("../config/db");
 
+// Cuentas de prueba de la demo pública: no se pueden editar, así la demo sigue
+// funcionando para la próxima persona que la pruebe.
+const CUENTAS_DEMO = ["admin.demo@example.com", "cliente.demo@example.com"];
+const ROLES = ["user", "admin"];
+
 exports.registerUser = (req, res) => {
-    let { nombre, email, password } = req.body;
-    const regex = /^(?=.*[A-Z])(?=.*\d).+$/;
-    const saltRounds = 10;
+  // "?." evita que el servidor se caiga si falta algún campo (antes daba error 500)
+  const nombre = req.body.nombre?.trim();
+  const email = req.body.email?.trim().toLowerCase();
+  const password = req.body.password?.trim();
 
-    nombre = nombre.trim();
-    email = email.trim();
-    password = password.trim();
+  if (!nombre || !email || !password) {
+    return res.status(400).json({ error: "Datos obligatorios" });
+  }
+  if (!validator.isEmail(email)) {
+    return res.status(400).json({ error: "El email no es válido" });
+  }
+  if (!validator.isLength(password, { min: 8 })) {
+    return res.status(400).json({ error: "La contraseña debe tener al menos 8 caracteres" });
+  }
+  if (!/^(?=.*[A-Z])(?=.*\d).+$/.test(password)) {
+    return res.status(400).json({ error: "La contraseña debe tener al menos una letra mayúscula y un número" });
+  }
 
-    if (!nombre || !email || !password) {
-        return res.status(400).json({ error: "Datos obligatorios" });
-    }
-    if (!regex.test(password)) {
-        return res.status(400).json({ error: "La contraseña debe tener al menos una letra mayúscula y un número" });
-    }
+  // Antes se podía registrar dos veces el mismo email
+  db.query("SELECT id FROM usuarios WHERE email = ? LIMIT 1", [email], (err, filas) => {
+    if (err) return res.status(500).json({ error: "Error en la base de datos" });
+    if (filas.length > 0) return res.status(409).json({ error: "Ya existe una cuenta con ese email" });
 
-    if (!validator.isLength(password, { min: 8 })) {
-        return res.status(400).json({ error: "la contraseña debe tener al menos 8 caracteres" });
-    }
+    bcrypt.hash(password, 10, (errHash, hash) => {
+      if (errHash) return res.status(500).json({ error: "Error al encriptar la contraseña" });
 
-    if (!validator.isEmail(email)) {
-        return res.status(400).json({ error: "El email no es válido" });
-    }
-
-    // Encriptar contraseña
-    bcrypt.hash(password, saltRounds, (err, hash) => {
-        if (err) {
-            return res.status(500).json({ error: "Error al encriptar la contraseña" });
+      // El rol no se recibe del formulario: toda cuenta nueva es "user"
+      db.query("INSERT INTO usuarios (nombre, email, contrasena, role) VALUES (?, ?, ?, 'user')", [nombre, email, hash], (err2) => {
+        if (err2) {
+          console.error("Error al guardar el usuario:", err2.message);
+          return res.status(500).json({ error: "Error al guardar el usuario en la base" });
         }
-
-        const sql = 'INSERT INTO usuarios (nombre, email, contrasena) VALUES (?, ?, ?)';
-        db.query(sql, [nombre, email, hash], (err, result) => {
-            if (err) {
-                console.error(err);
-                return res.status(500).json({ error: "Error al guardar el usuario en la base" });
-            }
-
-            res.status(200).json({ mensaje: "Registro OK", nombre, email });
-        });
+        res.status(201).json({ mensaje: "Registro OK", nombre, email });
+      });
     });
+  });
 };
 
-exports.loginUser = async (req, res) => {
-    console.log("Datos recibidos en login:", req.body);
-    try {
-        let { email, password } = req.body;
-        email = email?.trim();
-        password = password?.trim();
+exports.loginUser = (req, res) => {
+  const email = req.body.email?.trim().toLowerCase();
+  const password = req.body.password?.trim();
 
-        if (!email || !password) {
-            return res.status(400).json({ error: "Datos obligatorios" });
-        }
+  if (!email || !password) {
+    return res.status(400).json({ error: "Datos obligatorios" });
+  }
 
-        const sql = "SELECT * FROM usuarios WHERE email = ?";
-        db.query(sql, [email], async (err, results) => {
-            if (err) {
-                console.error("Error en la consulta SQL:", err);
-                return res.status(500).json({ error: "Error en la base de datos" });
-            }
-
-            if (results.length === 0) {
-                return res.status(401).json({ error: "Usuario no encontrado" });
-            }
-
-            const user = results[0];
-            console.log("Usuario obtenido en login:", user);
-
-            const isMatch = await bcrypt.compare(password, user.contrasena);
-
-            if (!isMatch) {
-                return res.status(401).json({ error: "Contraseña incorrecta" });
-            }
-
-            const token = jwt.sign(
-                { id: user.id, nombre: user.nombre, email: user.email, role: user.role },
-                process.env.SECRET_KEY,
-                { expiresIn: "1h" }
-            );
-
-            // Enviamos token + datos (sin contraseña)
-            return res.status(200).json({
-                mensaje: "Login OK",
-                token,
-                usuario: {
-                    id: user.id,
-                    nombre: user.nombre,
-                    email: user.email,
-                    role: user.role
-                }
-            });
-        });
-
-    } catch (err) {
-        console.error(err);
-        return res.status(500).json({ error: "Error del servidor" });
+  db.query("SELECT * FROM usuarios WHERE email = ?", [email], async (err, results) => {
+    if (err) {
+      console.error("Error en la consulta SQL:", err.message);
+      return res.status(500).json({ error: "Error en la base de datos" });
     }
+
+    // Mismo mensaje si no existe el email o si la contraseña está mal:
+    // así no se puede averiguar qué emails tienen cuenta.
+    const user = results[0];
+    const ok = user && (await bcrypt.compare(password, user.contrasena));
+    if (!ok) {
+      return res.status(401).json({ error: "Email o contraseña incorrectos" });
+    }
+
+    const token = jwt.sign(
+      { id: user.id, nombre: user.nombre, email: user.email, role: user.role },
+      process.env.SECRET_KEY,
+      { expiresIn: "1h" }
+    );
+
+    return res.status(200).json({
+      mensaje: "Login OK",
+      token,
+      usuario: { id: user.id, nombre: user.nombre, email: user.email, role: user.role },
+    });
+  });
 };
+
 exports.obtenerPerfilPorId = (req, res) => {
-    const roleUser = req.user.role;
-    const id = Number(req.params.id);
-    const idUser = req.user.id;
+  const id = Number(req.params.id);
 
+  // Solo el admin o la misma persona
+  if (req.user.role !== "admin" && req.user.id !== id) {
+    return res.status(403).json({ error: "No tienes permiso para acceder a este perfil" });
+  }
 
-        // Permitir solo si es admin o si es el mismo usuario
-        if (roleUser !== 'admin' && idUser !== id) {
-            return res.status(403).json({ error: 'No tienes permiso para acceder a este perfil' });
-        }
-  
-    const sql = "SELECT id, nombre, email, role FROM usuarios WHERE id = ?";
-  
-    db.query(sql, [id], (err, resultados) => {
-      if (err) {
-        console.error("Error al obtener usuario:", err);
-        return res.status(500).json({ error: "Error en la base de datos" });
-      }
-      if (resultados.length === 0) {
-        return res.status(404).json({ error: "Usuario no encontrado" });
-      }
-  
-      res.status(200).json(resultados[0]);
-    });
-  };
-  
-  exports.obtenerTodosLosUsuarios = (req, res) => {
-    const roleUser = req.user.role;
-  
-    if (roleUser !== 'admin') {
-      return res.status(403).json({ error: 'No tienes permiso para acceder a esta información' });
-    }
-  
-    const sql = "SELECT id, nombre, email, role FROM usuarios";
-  
-    db.query(sql, (err, resultados) => {
-      if (err) {
-        console.error("Error al obtener usuarios:", err);
-        return res.status(500).json({ error: "Error en la base de datos" });
-      }
-  
-      res.status(200).json(resultados);
-    });
-  };
-  
-  
+  db.query("SELECT id, nombre, email, role FROM usuarios WHERE id = ?", [id], (err, resultados) => {
+    if (err) return res.status(500).json({ error: "Error en la base de datos" });
+    if (resultados.length === 0) return res.status(404).json({ error: "Usuario no encontrado" });
+    res.status(200).json(resultados[0]);
+  });
+};
+
+exports.obtenerTodosLosUsuarios = (req, res) => {
+  if (req.user.role !== "admin") {
+    return res.status(403).json({ error: "No tienes permiso para acceder a esta información" });
+  }
+
+  db.query("SELECT id, nombre, email, role FROM usuarios ORDER BY id", (err, resultados) => {
+    if (err) return res.status(500).json({ error: "Error en la base de datos" });
+    res.status(200).json(resultados);
+  });
+};
 
 // PUT /usuarios/:id
 exports.actualizarPerfil = (req, res) => {
-    const roleUser = req.user.role;
-    const idUser = req.user.id;
-    const idParam = Number(req.params.id); // toma id desde params
-  
-    let { nombre, email, role } = req.body;
-  
-    // Validaciones...
-    // Permisos: admin puede actualizar cualquiera, user solo su propio perfil
-    if (roleUser !== 'admin' && idUser !== idParam) {
-      return res.status(403).json({ error: 'No tienes permiso para actualizar este perfil' });
+  const esAdmin = req.user.role === "admin";
+  const idParam = Number(req.params.id);
+
+  if (!esAdmin && req.user.id !== idParam) {
+    return res.status(403).json({ error: "No tienes permiso para actualizar este perfil" });
+  }
+
+  const nombre = req.body.nombre?.trim();
+  const email = req.body.email?.trim().toLowerCase();
+  const role = req.body.role;
+
+  if (!nombre || !email) return res.status(400).json({ error: "Nombre y email son obligatorios" });
+  if (!validator.isEmail(email)) return res.status(400).json({ error: "El email no es válido" });
+  if (esAdmin && !ROLES.includes(role)) return res.status(400).json({ error: "Rol inválido" });
+
+  db.query("SELECT id, email, role FROM usuarios WHERE id = ?", [idParam], (err, filas) => {
+    if (err) return res.status(500).json({ error: "Error en la base de datos" });
+    const actual = filas[0];
+    if (!actual) return res.status(404).json({ error: "Usuario no encontrado" });
+    if (CUENTAS_DEMO.includes(actual.email)) {
+      return res.status(403).json({ error: "Las cuentas de prueba de la demo no se pueden modificar" });
     }
-  
-    // Validar campos, email, role si lo permites actualizar, etc.
-  
-    // UPDATE usuarios SET nombre=?, email=?, role=? WHERE id=?
-    const sqlUpdate = 'UPDATE usuarios SET nombre = ?, email = ?, role = ? WHERE id = ?';
-    db.query(sqlUpdate, [nombre, email, role, idParam], (err, result) => {
-      if (err) {
-        return res.status(500).json({ error: 'Error en la base de datos' });
-      }
-      // Devuelve el usuario actualizado para actualizar frontend
-      res.status(200).json({ id: idParam, nombre, email, role });
+
+    // Solo un admin puede cambiar roles. Antes cualquier usuario podía mandar role: "admin"
+    // al editar su propio perfil y convertirse en administrador.
+    const nuevoRol = esAdmin ? role : actual.role;
+
+    db.query("SELECT id FROM usuarios WHERE email = ? AND id <> ? LIMIT 1", [email, idParam], (err2, repetido) => {
+      if (err2) return res.status(500).json({ error: "Error en la base de datos" });
+      if (repetido.length > 0) return res.status(409).json({ error: "Ya existe una cuenta con ese email" });
+
+      db.query("UPDATE usuarios SET nombre = ?, email = ?, role = ? WHERE id = ?", [nombre, email, nuevoRol, idParam], (err3) => {
+        if (err3) return res.status(500).json({ error: "Error en la base de datos" });
+        res.status(200).json({ id: idParam, nombre, email, role: nuevoRol });
+      });
     });
-  };
-  
+  });
+};

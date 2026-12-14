@@ -1,73 +1,151 @@
+const validator = require("validator");
 const db = require("../config/db");
 const { enviarEmailConfirmacion } = require("../services/emailService");
 
-exports.crearReserva = (req, res) => {
-  const { nombre, email, servicio, fecha, hora, telefono } = req.body;
+// Reglas del local (las mismas que se muestran en Contacto): lunes a sábado de 9:00 a 18:00,
+// turnos cada 30 minutos (el último empieza 17:30).
+const SERVICIOS = ["Corte", "Peinado", "Coloración"];
+const HORARIOS = [];
+for (let h = 9; h < 18; h++) {
+  HORARIOS.push(`${String(h).padStart(2, "0")}:00`, `${String(h).padStart(2, "0")}:30`);
+}
 
-  const sql = "INSERT INTO reservas (nombre, email, servicio, fecha, hora, telefono) VALUES (?, ?, ?, ?, ?, ?)";
-  db.query(sql, [nombre, email, servicio, fecha, hora, telefono], (err, result) => {
+// Fecha de hoy en Uruguay, como "2026-12-20"
+const hoyEnUruguay = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Montevideo" });
+
+// Hora actual en Uruguay, como "14:05"
+const horaEnUruguay = () =>
+  new Date().toLocaleTimeString("en-GB", { timeZone: "America/Montevideo", hour: "2-digit", minute: "2-digit" });
+
+/** Devuelve el primer error encontrado en los datos de la reserva, o null si están bien. */
+function validarReserva({ nombre, email, servicio, fecha, hora, telefono }) {
+  if (!nombre || !email || !servicio || !fecha || !hora || !telefono) return "Completá todos los campos";
+  if (!validator.isEmail(email)) return "El email no es válido";
+  if (!/^[0-9 +()-]{6,20}$/.test(telefono)) return "El teléfono no es válido";
+  if (!SERVICIOS.includes(servicio)) return "Elegí un servicio de la lista";
+  if (!validator.isDate(fecha, { format: "YYYY-MM-DD", strictMode: true })) return "La fecha no es válida";
+  if (fecha < hoyEnUruguay()) return "No se puede reservar en una fecha pasada";
+  if (new Date(`${fecha}T12:00:00Z`).getUTCDay() === 0) return "Los domingos el local está cerrado";
+  if (!HORARIOS.includes(hora)) return "El horario es de 9:00 a 18:00, con turnos cada 30 minutos";
+  if (fecha === hoyEnUruguay() && hora <= horaEnUruguay()) return "Ese horario de hoy ya pasó, elegí otro";
+  return null;
+}
+
+exports.horariosDisponibles = (req, res) => {
+  const { fecha } = req.query;
+  if (!validator.isDate(fecha || "", { format: "YYYY-MM-DD", strictMode: true })) {
+    return res.status(400).json({ error: "La fecha no es válida" });
+  }
+  db.query("SELECT TIME_FORMAT(hora, '%H:%i') AS hora FROM reservas WHERE fecha = ? AND activo = 1", [fecha], (err, filas) => {
     if (err) {
-      console.error("Error al insertar reserva:", err);
-      res.status(500).send("Error al guardar la reserva");
-    } else {
-
-        // Enviar email de confirmación
-        enviarEmailConfirmacion({ nombre, email, fecha });
-
-
-      res.status(200).send("Reserva guardada con éxito");
+      console.error("Error al consultar horarios:", err.message);
+      return res.status(500).json({ error: "Error al consultar los horarios" });
     }
+    const ocupados = new Set(filas.map((f) => f.hora));
+    res.json({ horarios: HORARIOS, ocupados: [...ocupados] });
   });
 };
 
-exports.obtenerReservas = (req, res) => {
-    const sql = "SELECT * FROM reservas";
-    db.query(sql, (err, resultados) => {
-      if (err) {
-        console.error("Error al obtener reservas:", err);
-        res.status(500).send("Error al obtener las reservas");
-      } else {
-        res.status(200).json(resultados); 
-      }
-    });
+exports.crearReserva = (req, res) => {
+  const datos = {
+    nombre: req.body.nombre?.trim(),
+    email: req.body.email?.trim().toLowerCase(),
+    servicio: req.body.servicio,
+    fecha: req.body.fecha,
+    hora: req.body.hora?.slice(0, 5),
+    telefono: req.body.telefono?.trim(),
   };
-  exports.obtenerReservasPorId = (req, res) => {
-    const id = req.params.id;
-    const sql = "SELECT * FROM reservas WHERE id = ?";
-    db.query(sql, id, (err, resultados) => {
-        if (err) {
-            console.error("Error al obtener reserva por id:", err)
-            res.status(404).send("Error al obtener la reserva")
-            } else {
-                res.status(200).json(resultados);
-                }
-        });
+
+  const error = validarReserva(datos);
+  if (error) return res.status(400).json({ error });
+
+  // Un turno por horario: si ya hay una reserva activa ese día a esa hora, no se puede tomar
+  db.query("SELECT id FROM reservas WHERE fecha = ? AND hora = ? AND activo = 1 LIMIT 1", [datos.fecha, datos.hora], (err, filas) => {
+    if (err) {
+      console.error("Error al verificar el horario:", err.message);
+      return res.status(500).json({ error: "Error al guardar la reserva" });
+    }
+    if (filas.length > 0) {
+      return res.status(409).json({ error: "Ese horario ya está reservado, elegí otro" });
+    }
+
+    const sql = "INSERT INTO reservas (nombre, email, servicio, fecha, hora, telefono) VALUES (?, ?, ?, ?, ?, ?)";
+    db.query(sql, [datos.nombre, datos.email, datos.servicio, datos.fecha, datos.hora, datos.telefono], (err2, result) => {
+      if (err2) {
+        console.error("Error al insertar reserva:", err2.message);
+        return res.status(500).json({ error: "Error al guardar la reserva" });
+      }
+      enviarEmailConfirmacion(datos);
+      res.status(201).json({ mensaje: "Reserva guardada con éxito", id: result.insertId });
+    });
+  });
 };
-    exports.modificarReserva = (req, res) => {
-        const id = req.params.id;
-        console.log("ID recibido:", id);
-        const { nombre, servicio, fecha, hora, telefono } = req.body;
-        const sql =  "UPDATE reservas SET nombre = ?, servicio = ?, fecha = ?, hora = ?, telefono = ? WHERE id = ?";
- 
-        db.query(sql, [nombre, servicio, fecha, hora, telefono, id], (err, resultados) => {
-            if (err) {
-                console.error("Error al modificar la reserva:", err);
-                res.status(500).send("Error al modificar la reserva");
-            } else {
-             res.status(200).send("Reserva modificada con éxito"); 
-        }
-        });
+
+// Solo las reservas activas, de la más próxima a la más lejana
+exports.obtenerReservas = (req, res) => {
+  const sql =
+    "SELECT id, nombre, email, telefono, servicio, fecha, TIME_FORMAT(hora, '%H:%i') AS hora FROM reservas WHERE activo = 1 ORDER BY fecha, hora";
+  db.query(sql, (err, resultados) => {
+    if (err) {
+      console.error("Error al obtener reservas:", err.message);
+      return res.status(500).json({ error: "Error al obtener las reservas" });
+    }
+    res.status(200).json(resultados);
+  });
 };
-    exports.eliminarReserva = (req, res) => {
-        const id = req.params.id;
-        const sql = "UPDATE reservas SET activo = 0 WHERE id = ?";
-        db.query(sql, [id], (err, resultados) => {
-        if (err) {
-            console.error("Error al eliminar reserva", err);
-            res.status(500).send("Error al eliminar la reserva");
-        } else {
-            res.status(200).json(resultados); 
+
+exports.obtenerReservasPorId = (req, res) => {
+  db.query("SELECT * FROM reservas WHERE id = ? AND activo = 1", [req.params.id], (err, resultados) => {
+    if (err) {
+      console.error("Error al obtener reserva por id:", err.message);
+      return res.status(500).json({ error: "Error al obtener la reserva" });
+    }
+    if (resultados.length === 0) return res.status(404).json({ error: "Reserva no encontrada" });
+    res.status(200).json(resultados[0]);
+  });
+};
+
+exports.modificarReserva = (req, res) => {
+  const id = req.params.id;
+  const datos = {
+    nombre: req.body.nombre?.trim(),
+    email: req.body.email?.trim().toLowerCase(),
+    servicio: req.body.servicio,
+    fecha: req.body.fecha,
+    hora: req.body.hora?.slice(0, 5),
+    telefono: req.body.telefono?.trim(),
+  };
+  const error = validarReserva(datos);
+  if (error) return res.status(400).json({ error });
+
+  db.query(
+    "SELECT id FROM reservas WHERE fecha = ? AND hora = ? AND activo = 1 AND id <> ? LIMIT 1",
+    [datos.fecha, datos.hora, id],
+    (err, filas) => {
+      if (err) return res.status(500).json({ error: "Error al modificar la reserva" });
+      if (filas.length > 0) return res.status(409).json({ error: "Ese horario ya está reservado, elegí otro" });
+
+      const sql = "UPDATE reservas SET nombre = ?, email = ?, servicio = ?, fecha = ?, hora = ?, telefono = ? WHERE id = ? AND activo = 1";
+      db.query(sql, [datos.nombre, datos.email, datos.servicio, datos.fecha, datos.hora, datos.telefono, id], (err2, r) => {
+        if (err2) {
+          console.error("Error al modificar la reserva:", err2.message);
+          return res.status(500).json({ error: "Error al modificar la reserva" });
         }
-        });
-    };
-    
+        if (r.affectedRows === 0) return res.status(404).json({ error: "Reserva no encontrada" });
+        res.status(200).json({ mensaje: "Reserva modificada con éxito" });
+      });
+    }
+  );
+};
+
+// Baja lógica: la reserva queda guardada como cancelada (activo = 0) y el horario se libera
+exports.eliminarReserva = (req, res) => {
+  db.query("UPDATE reservas SET activo = 0 WHERE id = ? AND activo = 1", [req.params.id], (err, r) => {
+    if (err) {
+      console.error("Error al cancelar la reserva:", err.message);
+      return res.status(500).json({ error: "Error al cancelar la reserva" });
+    }
+    if (r.affectedRows === 0) return res.status(404).json({ error: "Reserva no encontrada" });
+    res.status(200).json({ mensaje: "Reserva cancelada" });
+  });
+};

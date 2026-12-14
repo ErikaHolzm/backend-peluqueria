@@ -1,36 +1,34 @@
 const nodemailer = require("nodemailer");
 
-// Configurar el transporter con Gmail y datos del .env
-const transporter = nodemailer.createTransport({
-  service: "gmail",
-  auth: {
-    user: process.env.GMAIL_USER,    // tu email gmail
-    pass: process.env.GMAIL_PASS     // tu contraseña o app password
-  }
-});
+// Si no hay cuenta de Gmail configurada (por ejemplo en la demo pública), no se envían emails:
+// la reserva se guarda igual.
+const configurado = Boolean(process.env.GMAIL_USER && process.env.GMAIL_PASS);
+
+const transporter = configurado
+  ? nodemailer.createTransport({
+      service: "gmail",
+      auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_PASS },
+    })
+  : null;
 
 /**
  * Envía un email de confirmación de reserva.
- * @param {Object} reserva - Datos de la reserva.
- * @param {string} reserva.nombre - Nombre del cliente.
- * @param {string} reserva.email - Email del cliente.
- * @param {string} reserva.fecha - Fecha de la reserva.
+ * @param {{ nombre: string, email: string, fecha: string, hora: string }} reserva
  */
 function enviarEmailConfirmacion(reserva) {
-  const mailOptions = {
-    from: process.env.GMAIL_USER,
-    to: reserva.email,
-    subject: "Reserva Confirmada",
-    text: `Hola ${reserva.nombre}, tu reserva para el día ${reserva.fecha} fue realizada con éxito.`,
-    html: `<p>Hola <strong>${reserva.nombre}</strong>,</p><p>Tu reserva para el día <strong>${reserva.fecha}</strong> fue realizada con éxito.</p>`
-  };
+  if (!transporter) return;
 
-  transporter.sendMail(mailOptions, (error, info) => {
-    if (error) {
-      return console.error("Error enviando email:", error);
+  transporter.sendMail(
+    {
+      from: process.env.GMAIL_USER,
+      to: reserva.email,
+      subject: "Reserva confirmada",
+      text: `Hola ${reserva.nombre}, tu reserva para el día ${reserva.fecha} a las ${reserva.hora} fue realizada con éxito.`,
+    },
+    (error) => {
+      if (error) console.error("Error enviando email:", error.message);
     }
-    console.log("Email enviado:", info.response);
-  });
+  );
 }
 
 module.exports = { enviarEmailConfirmacion };

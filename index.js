@@ -15,6 +15,19 @@ app.get("/", (req, res) => {
   res.json({ mensaje: "API de la peluquería funcionando" });
 });
 
+// Chequeo de salud con una consulta real a la base. Vercel lo llama una vez por día (ver vercel.json)
+// para que la base en la nube siempre tenga actividad y no quede pausada.
+const db = require("./config/db");
+app.get("/salud", (req, res) => {
+  db.query("SELECT 1", (err) => {
+    if (err) {
+      console.error("Chequeo de salud: la base no responde", err.message);
+      return res.status(503).json({ estado: "error", base: "sin conexión" });
+    }
+    res.json({ estado: "ok", base: "conectada" });
+  });
+});
+
 app.use("/reservas", reservasRoutes);
 app.use("/usuarios", usersRoutes);
 app.use(contactoRoutes);

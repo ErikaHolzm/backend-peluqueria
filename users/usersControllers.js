@@ -5,7 +5,7 @@ const db = require("../config/db");
 
 // Cuentas de prueba de la demo pública: no se pueden editar, así la demo sigue
 // funcionando para la próxima persona que la pruebe.
-const CUENTAS_DEMO = ["admin.demo@example.com", "cliente.demo@example.com"];
+const CUENTAS_DEMO = ["admin.demo@example.com"];
 const ROLES = ["user", "admin"];
 
 exports.registerUser = (req, res) => {
@@ -35,13 +35,14 @@ exports.registerUser = (req, res) => {
     bcrypt.hash(password, 10, (errHash, hash) => {
       if (errHash) return res.status(500).json({ error: "Error al encriptar la contraseña" });
 
-      // El rol no se recibe del formulario: toda cuenta nueva es "user"
-      db.query("INSERT INTO usuarios (nombre, email, contrasena, role) VALUES (?, ?, ?, 'user')", [nombre, email, hash], (err2) => {
+      // Solo un admin llega hasta acá (ver usersRoutes.js); si no manda un rol válido, la cuenta es "user" (personal)
+      const role = ROLES.includes(req.body.role) ? req.body.role : "user";
+      db.query("INSERT INTO usuarios (nombre, email, contrasena, role) VALUES (?, ?, ?, ?)", [nombre, email, hash, role], (err2, resultado) => {
         if (err2) {
           console.error("Error al guardar el usuario:", err2.message);
           return res.status(500).json({ error: "Error al guardar el usuario en la base" });
         }
-        res.status(201).json({ mensaje: "Registro OK", nombre, email });
+        res.status(201).json({ id: resultado.insertId, nombre, email, role });
       });
     });
   });

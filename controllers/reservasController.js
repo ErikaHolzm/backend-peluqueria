@@ -1,6 +1,6 @@
 const validator = require("validator");
 const db = require("../config/db");
-const { enviarEmailConfirmacion } = require("../services/emailService");
+const { enviarEmailConfirmacion, avisarNuevaReserva } = require("../services/emailService");
 
 // Reglas del local (las mismas que se muestran en Contacto): lunes a sábado de 9:00 a 18:00,
 // turnos cada 30 minutos (el último empieza 17:30).
@@ -77,6 +77,7 @@ exports.crearReserva = (req, res) => {
         return res.status(500).json({ error: "Error al guardar la reserva" });
       }
       enviarEmailConfirmacion(datos);
+      avisarNuevaReserva(datos);
       res.status(201).json({ mensaje: "Reserva guardada con éxito", id: result.insertId });
     });
   });

@@ -17,14 +17,20 @@ Las valida el servidor (no alcanza con validar en el formulario, porque a la API
 - Turnos cada 30 minutos de 9:00 a 18:00, y uno solo por horario (409 si ya está tomado).
 - Cancelar es una baja lógica: la reserva queda guardada y el turno se libera.
 
+## Cuentas y avisos
+
+- Los clientes reservan sin cuenta. Las cuentas son solo del personal y las crea un administrador (no hay registro público).
+- Con cada reserva se envía un email de confirmación al cliente y un aviso a la dueña (`EMAIL_DUENA`), si hay una cuenta de Gmail configurada. En la demo no se envían emails: el panel marca las reservas nuevas.
+
 ## Endpoints
 
 | Método | Ruta | Acceso |
 | --- | --- | --- |
 | POST | `/reservas` | público |
 | GET | `/reservas/horarios?fecha=AAAA-MM-DD` | público (solo horarios, sin datos de clientes) |
-| GET / PUT / DELETE | `/reservas`, `/reservas/:id` | admin |
-| POST | `/usuarios/register`, `/usuarios/login` | público |
+| GET / PUT / DELETE | `/reservas`, `/reservas/:id` | personal con sesión |
+| POST | `/usuarios/login` | público |
+| POST | `/usuarios/register` | admin (crea cuentas del personal, con rol) |
 | GET / PUT | `/usuarios/:id` | la misma persona o admin |
 | GET | `/usuarios` | admin |
 | POST | `/contacto` | público |
@@ -36,7 +42,7 @@ npm install
 npm start          # http://localhost:3001
 ```
 
-Variables en `.env`: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`, `DB_SSL` (`true` en la nube), `SECRET_KEY`, y opcionalmente `GMAIL_USER` y `GMAIL_PASS` para enviar emails.
+Variables en `.env`: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`, `DB_SSL` (`true` en la nube), `SECRET_KEY`, y opcionalmente `GMAIL_USER`, `GMAIL_PASS` y `EMAIL_DUENA` para enviar emails.
 
 ## Hallazgos de pruebas
 

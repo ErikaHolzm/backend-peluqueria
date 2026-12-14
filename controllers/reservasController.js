@@ -4,7 +4,8 @@ const { enviarEmailConfirmacion } = require("../services/emailService");
 
 // Reglas del local (las mismas que se muestran en Contacto): lunes a sábado de 9:00 a 18:00,
 // turnos cada 30 minutos (el último empieza 17:30).
-const SERVICIOS = ["Corte", "Peinado", "Coloración"];
+// Los mismos nombres que muestra el sitio (src/datos/servicios.js en el frontend)
+const SERVICIOS = ["Corte", "Corte y secado", "Lavado y secado", "Peinado", "Coloración", "Luces", "Peinado de novia"];
 const HORARIOS = [];
 for (let h = 9; h < 18; h++) {
   HORARIOS.push(`${String(h).padStart(2, "0")}:00`, `${String(h).padStart(2, "0")}:30`);
